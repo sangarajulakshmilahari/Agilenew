@@ -59,12 +59,21 @@ export async function ensureNotificationsTable() {
   }
 }
 
-export async function getCurrentUserId(req: NextRequest): Promise<number | null> {
+export function getKeycloakId(req: NextRequest): string | null {
   const token = req.cookies.get("access_token")?.value;
   if (!token) return null;
 
-  const decoded = JSON.parse(Buffer.from(token.split(".")[1], "base64").toString());
-  const keycloakId = decoded?.sub;
+  try {
+    const decoded = JSON.parse(Buffer.from(token.split(".")[1], "base64").toString());
+    const keycloakId = decoded?.sub;
+    return typeof keycloakId === "string" && keycloakId.trim() ? keycloakId : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getCurrentUserId(req: NextRequest): Promise<number | null> {
+  const keycloakId = getKeycloakId(req);
   if (!keycloakId) return null;
 
   const [rows]: any = await pool.execute(
