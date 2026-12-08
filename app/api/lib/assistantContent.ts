@@ -1,4 +1,4 @@
-import type { PortalMcpToolCallResult } from "@/app/api/lib/portalMcp";
+import type { McpToolCallResult } from "@/app/api/lib/mcp-client";
 import type {
   ArticleItem,
   AssistantBlock,
@@ -79,7 +79,7 @@ function mapArticles(rows: Record<string, unknown>[]): ArticleItem[] {
   }));
 }
 
-function blockFromTool(tool: PortalMcpToolCallResult): AssistantBlock | null {
+function blockFromTool(tool: McpToolCallResult): AssistantBlock | null {
   const payload = asRecord(tool.result);
   if (!payload || payload.error) return null;
 
@@ -150,7 +150,7 @@ function blockFromTool(tool: PortalMcpToolCallResult): AssistantBlock | null {
   }
 }
 
-export function blocksFromToolCalls(toolCalls: PortalMcpToolCallResult[]): AssistantBlock[] {
+export function blocksFromToolCalls(toolCalls: McpToolCallResult[]): AssistantBlock[] {
   const blocks: AssistantBlock[] = [];
   for (const tool of toolCalls) {
     const block = blockFromTool(tool);

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
-import { getCurrentUserId } from "@/app/api/notifications/helpers";
+import { AcarshIdentityError, resolveAcarshActor } from "@/app/api/lib/acarshIdentity";
+import { getCurrentUserId, getKeycloakId } from "@/app/api/notifications/helpers";
+import { McpError } from "@/app/api/lib/mcp-client";
+// import { getCurrentUserId } from "@/app/api/notifications/helpers";
 import { getAssistantReply } from "@/app/api/lib/groq";
 import { blocksFromToolCalls } from "@/app/api/lib/assistantContent";
 import type { AssistantBlock } from "@/app/lib/assistantBlocks";
@@ -81,21 +84,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
     }
 
+    const keycloakId = getKeycloakId(req);
     const userId = await getCurrentUserId(req);
     if (!userId) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
     const employee = await resolveEmployeeByUserId(userId);
-    if (!employee) {
+    if (!employee || !keycloakId) {
       return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
     }
+
+    const acarshActor = await resolveAcarshActor(keycloakId);
 
     const assistantMessage = await getAssistantReply({
       employee: {
         userId: Number(employee.userid),
         username: String(employee.username ?? "Employee"),
       },
+      acarshActor,
       userMessage: validation.message,
     });
 
@@ -111,6 +118,82 @@ export async function POST(req: NextRequest) {
       ),
     );
   } catch (error) {
+    if (error instanceof AcarshIdentityError) {
+      if (error.code === "ACARSH_USER_NOT_FOUND") {
+        return NextResponse.json(
+          { success: false, error: "Your ACARSH account could not be found." },
+          { status: 403 },
+        );
+      }
+
+      return NextResponse.json(
+        { success: false, error: "Your ACARSH role is not authorized for assistant access." },
+        { status: 403 },
+      );
+    }
+
+    if (error instanceof McpError) {
+      if (error.code === "MCP_AUTH_MISSING") {
+        return NextResponse.json(
+          { success: false, error: "Assistant CRM authentication is not configured" },
+          { status: 503 },
+        );
+      }
+
+      if (error.code === "MCP_URL_MISSING") {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              error.details?.envVar === "ACARSH_MCP_URL"
+                ? "Assistant CRM tools are not configured"
+                : "Assistant data tools are not configured",
+          },
+          { status: 503 },
+        );
+      }
+
+      if (error.code === "MCP_URL_INVALID") {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              error.details?.envVar === "ACARSH_MCP_URL"
+                ? "Assistant CRM tools endpoint is invalid"
+                : "Assistant data tools endpoint is invalid",
+          },
+          { status: 503 },
+        );
+      }
+
+      if (error.code === "MCP_TIMEOUT") {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "I'm unable to access application information right now because a data source timed out. Please try again shortly.",
+          },
+          { status: 504 },
+        );
+      }
+
+      if (error.code === "MCP_UNAVAILABLE") {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "I'm unable to access application information right now. Please try again shortly.",
+          },
+          { status: 503 },
+        );
+      }
+
+      if (error.code === "MCP_TOOL_INVALID_RESPONSE") {
+        return NextResponse.json(
+          { success: false, error: "Assistant received an invalid tool response" },
+          { status: 502 },
+        );
+      }
+    }
+
     if (error instanceof Error) {
       if (error.message === "GROQ_API_KEY_MISSING") {
         return NextResponse.json(
@@ -126,41 +209,21 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      if (error.message === "GROQ_EMPTY_RESPONSE") {
+      if (error.message === "GROQ_EMPTY_RESPONSE" || error.message === "GROQ_REQUEST_FAILED") {
         return NextResponse.json(
           { success: false, error: "Assistant did not return a response" },
           { status: 502 },
         );
       }
 
-      if (error.message === "PORTAL_MCP_URL_MISSING") {
-        return NextResponse.json(
-          { success: false, error: "Assistant data tools are not configured" },
-          { status: 503 },
-        );
-      }
-
-      if (error.message === "PORTAL_MCP_URL_INVALID") {
-        return NextResponse.json(
-          { success: false, error: "Assistant data tools endpoint is invalid" },
-          { status: 503 },
-        );
+      if (error.message === "UNAUTHORIZED_EMPLOYEE") {
+        return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
       }
 
       if (error.message === "GROQ_TOOL_LOOP_EXCEEDED") {
         return NextResponse.json(
           { success: false, error: "Assistant could not complete the request in time" },
           { status: 502 },
-        );
-      }
-
-      if (error.message === "MCP_UNAVAILABLE") {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "I'm unable to access the portal information right now. Please try again shortly.",
-          },
-          { status: 503 },
         );
       }
     }
